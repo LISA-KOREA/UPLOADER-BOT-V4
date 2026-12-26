@@ -7,6 +7,9 @@ import math
 import os
 import shutil
 import time
+import ipaddress
+import socket
+from urllib.parse import urlparse
 from datetime import datetime
 
 from plugins.config import Config
@@ -25,6 +28,31 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 logging.getLogger("pyrogram").setLevel(logging.WARNING)
+
+
+def is_safe_url(url: str) -> bool:
+    """Block SSRF by rejecting private/loopback/link-local/reserved IPs."""
+    try:
+        parsed = urlparse(url.strip())
+        if parsed.scheme not in ("http", "https"):
+            return False
+        if not parsed.hostname:
+            return False
+
+        infos = socket.getaddrinfo(parsed.hostname, None)
+        for info in infos:
+            ip_str = info[4][0]
+            ip = ipaddress.ip_address(ip_str)
+            if (ip.is_private or
+                ip.is_loopback or
+                ip.is_link_local or
+                ip.is_reserved or
+                ip.is_multicast or
+                ip.is_unspecified):
+                return False
+        return True
+    except Exception:
+        return False
 
 
 async def ddl_call_back(bot, update):
@@ -252,6 +280,16 @@ async def ddl_call_back(bot, update):
 
 
 async def download_coroutine(bot, session, url, file_name, chat_id, message_id, start):
+    # ========== SSRF PROTECTION ==========
+    if not is_safe_url(url):
+        await bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=message_id,
+            text="❌ Invalid or blocked URL (SSRF protection)"
+        )
+        return
+    # =====================================
+
     downloaded = 0
     display_message = ""
 
