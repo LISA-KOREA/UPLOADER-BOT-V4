@@ -4,6 +4,10 @@ import os
 import time
 import random
 import logging
+import ipaddress
+import socket
+from urllib.parse import urlparse
+
 logging.basicConfig(level=logging.DEBUG,
                     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -31,6 +35,31 @@ from plugins.database.add import AddUser
 from pyrogram.types import Thumbnail
 cookies_file = 'cookies.txt'
 
+
+def is_safe_url(url: str) -> bool:
+    """Block SSRF by rejecting private/loopback/link-local/reserved IPs."""
+    try:
+        parsed = urlparse(url.strip())
+        if parsed.scheme not in ("http", "https"):
+            return False
+        if not parsed.hostname:
+            return False
+
+        # Resolve all addresses
+        infos = socket.getaddrinfo(parsed.hostname, None)
+        for info in infos:
+            ip_str = info[4][0]
+            ip = ipaddress.ip_address(ip_str)
+            if (ip.is_private or
+                ip.is_loopback or
+                ip.is_link_local or
+                ip.is_reserved or
+                ip.is_multicast or
+                ip.is_unspecified):
+                return False
+        return True
+    except Exception:
+        return False
 
 
 @Client.on_message(filters.private & filters.regex(pattern=".*http.*"))
@@ -117,6 +146,15 @@ async def echo(bot, update):
                 o = entity.offset
                 l = entity.length
                 url = url[o:o + l]
+
+    # ========== SSRF PROTECTION ==========
+    if not url or not is_safe_url(url):
+        await update.reply_text(
+            "❌ Invalid or blocked URL.\nOnly public HTTP/HTTPS links are allowed.",
+            reply_to_message_id=update.id
+        )
+        return
+    # =====================================
 
     use_cookies = os.path.exists(cookies_file)
     if Config.HTTP_PROXY != "":
